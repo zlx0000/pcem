@@ -158,6 +158,9 @@ void ConfigDialog::FindControls() {
         btn_netcard_cfg = Ctrl<wxWindow>("IDC_CONFIGURE_NETCARD");
         text_macaddr = Ctrl<wxWindow>("m_staticTextMacAddr");
         edit_macaddr = Ctrl<wxTextCtrl>("IDC_EDIT_MACADDR");
+        text_forwards = Ctrl<wxWindow>("m_staticTextPortForwards");
+        text_forwards_help = Ctrl<wxWindow>("m_staticTextPortForwardsHelp");
+        edit_forwards = Ctrl<wxTextCtrl>("IDC_EDIT_PORTFORWARDS");
         net_panel = Ctrl<wxWindow>("m_panelnet");
         page_list = Ctrl<wxListCtrl>("IDC_PAGESELECTION");
         pages = Ctrl<wxSimplebook>("IDC_NOTEBOOK");
@@ -537,10 +540,13 @@ bool ConfigDialog::SelectedNetworkCardHasDevice() {
         return cb_netcard->GetSelection() >= 0 && network_card_getdevice(SelectedNetworkCard()) != NULL;
 }
 
-void ConfigDialog::UpdateMacaddrVisibility() {
+void ConfigDialog::UpdateNetworkVisibility() {
         bool show = SelectedNetworkCardHasDevice();
         text_macaddr->Show(show);
         edit_macaddr->Show(show);
+        text_forwards->Show(show);
+        text_forwards_help->Show(show);
+        edit_forwards->Show(show);
         net_panel->Layout();
 }
 
@@ -553,6 +559,62 @@ bool ConfigDialog::ValidateMacaddr() {
                 wx_messagebox(this, "Invalid MAC address. Use the form XX:XX:XX:XX:XX:XX, or leave it blank for the default.",
                               "PCem error", wxOK);
         return valid;
+}
+
+std::vector<wxString> ConfigDialog::StoredPortForwards() {
+        std::vector<wxString> rules;
+        for (int c = 1; c <= PORT_FORWARD_MAX; c++) {
+                wxString name = wxString::Format("forward%d", c);
+                const char *rule = wx_config_get_string(CFG_MACHINE, PORT_FORWARD_SECTION, name.mb_str(), NULL);
+                if (rule)
+                        rules.push_back(rule);
+        }
+        return rules;
+}
+
+void ConfigDialog::StorePortForwards(const std::vector<wxString> &rules) {
+        wx_config_free_section(CFG_MACHINE, PORT_FORWARD_SECTION);
+        for (size_t c = 0; c < rules.size(); c++) {
+                wxString name = wxString::Format("forward%d", (int)c + 1);
+                wx_config_set_string(CFG_MACHINE, PORT_FORWARD_SECTION, name.mb_str(), rules[c].mb_str());
+        }
+}
+
+std::vector<wxString> ConfigDialog::EnteredPortForwards() {
+        /* The rules are hidden and not validated without a network card, so leave them as they are */
+        if (!SelectedNetworkCardHasDevice())
+                return StoredPortForwards();
+
+        std::vector<wxString> rules;
+        for (wxString line : wxSplit(edit_forwards->GetValue(), '\n', '\0')) {
+                line.Trim(true).Trim(false);
+                if (!line.empty())
+                        rules.push_back(line);
+        }
+        return rules;
+}
+
+bool ConfigDialog::ValidatePortForwards() {
+        if (!SelectedNetworkCardHasDevice())
+                return true;
+
+        std::vector<wxString> rules = EnteredPortForwards();
+        if (rules.size() > PORT_FORWARD_MAX) {
+                wx_messagebox(this, wxString::Format("Too many port forwarding rules. The maximum is %d.", PORT_FORWARD_MAX),
+                              "PCem error", wxOK);
+                return false;
+        }
+        for (const wxString &rule : rules) {
+                if (rule.length() > 63 || !net_port_forward_valid(rule.utf8_str())) {
+                        wx_messagebox(this,
+                                      "Invalid port forwarding rule: " + rule.Left(63) +
+                                              "\nUse the form tcp:host port:guest port or udp:host port:guest port, "
+                                              "for example tcp:2121:21.",
+                                      "PCem error", wxOK);
+                        return false;
+                }
+        }
+        return true;
 }
 
 #endif
@@ -662,7 +724,11 @@ void ConfigDialog::InitControls() {
         RecalcNetList(model_index);
         btn_netcard_cfg->Enable(network_card_has_config(network_card_current));
         edit_macaddr->ChangeValue(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
-        UpdateMacaddrVisibility();
+        wxString forwards;
+        for (const wxString &rule : StoredPortForwards())
+                forwards += rule + "\n";
+        edit_forwards->ChangeValue(forwards);
+        UpdateNetworkVisibility();
 #endif
 
         page_list->SetMaxSize(wxSize(250, -1));
@@ -711,7 +777,7 @@ void ConfigDialog::BindEvents() {
 #ifdef USE_NETWORKING
         cb_netcard->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) {
                 btn_netcard_cfg->Enable(network_card_has_config(SelectedNetworkCard()));
-                UpdateMacaddrVisibility();
+                UpdateNetworkVisibility();
         });
         btn_netcard_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
                 DeviceConfigDialog::Open(this, network_card_getdevice(SelectedNetworkCard()));
@@ -773,7 +839,7 @@ void ConfigDialog::OnModelChanged(wxCommandEvent &event) {
         RecalcSndList(temp_model);
 #ifdef USE_NETWORKING
         RecalcNetList(temp_model);
-        UpdateMacaddrVisibility();
+        UpdateNetworkVisibility();
 #endif
         Layout();
 }
@@ -1035,6 +1101,8 @@ void ConfigDialog::Save() {
         bool mac_valid;
         wxString temp_macaddr = NormalizeMacaddr(edit_macaddr->GetValue(), &mac_valid);
         bool macaddr_changed = temp_macaddr != wxString(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
+        std::vector<wxString> temp_forwards = EnteredPortForwards();
+        bool forwards_changed = temp_forwards != StoredPortForwards();
 #endif
 
         if (temp_model != model || gfx != gfxcard || mem != mem_size || temp_fpu != fpu_type || temp_gameblaster != GAMEBLASTER ||
@@ -1043,7 +1111,7 @@ void ConfigDialog::Save() {
             temp_fdb_type != fdd_get_type(1) || temp_mouse_type != mouse_type || hdd_changed || hd_changed ||
             cdrom_channel != new_cdrom_channel || zip_channel != new_zip_channel || lpt1_current != temp_lpt1_device
 #ifdef USE_NETWORKING
-            || temp_network_card != network_card_current || macaddr_changed
+            || temp_network_card != network_card_current || macaddr_changed || forwards_changed
 #endif
         ) {
                 if (has_been_inited && !confirm())
@@ -1069,6 +1137,7 @@ void ConfigDialog::Save() {
 #ifdef USE_NETWORKING
                 network_card_current = temp_network_card;
                 wx_config_set_string(CFG_MACHINE, NULL, "macaddr", temp_macaddr.mb_str());
+                StorePortForwards(temp_forwards);
 #endif
 
                 fdd_set_type(0, temp_fda_type);
@@ -1122,7 +1191,7 @@ void ConfigDialog::Save() {
 
 void ConfigDialog::OnOk(wxCommandEvent &event) {
 #ifdef USE_NETWORKING
-        if (!ValidateMacaddr())
+        if (!ValidateMacaddr() || !ValidatePortForwards())
                 return;
 #endif
         Save();

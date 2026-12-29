@@ -69,8 +69,8 @@ class ConfigDialog : public wxDialog {
         wxWindow *btn_joystick[4];
         wxWindow *btn_model_cfg, *btn_video_cfg, *btn_voodoo_cfg, *btn_sound_cfg, *btn_hdd_cfg, *btn_lpt1_cfg;
         wxComboBox *cb_netcard;
-        wxWindow *btn_netcard_cfg, *text_macaddr, *net_panel;
-        wxTextCtrl *edit_macaddr;
+        wxWindow *btn_netcard_cfg, *text_macaddr, *text_forwards, *text_forwards_help, *net_panel;
+        wxTextCtrl *edit_macaddr, *edit_forwards;
         wxListCtrl *page_list;
         wxSimplebook *pages;
         DriveControls drives[NUM_DRIVES];
@@ -109,8 +109,12 @@ class ConfigDialog : public wxDialog {
         void RecalcNetList(int model_index);
         int SelectedNetworkCard();
         bool SelectedNetworkCardHasDevice();
-        void UpdateMacaddrVisibility();
+        void UpdateNetworkVisibility();
         bool ValidateMacaddr();
+        static std::vector<wxString> StoredPortForwards();
+        static void StorePortForwards(const std::vector<wxString> &rules);
+        std::vector<wxString> EnteredPortForwards();
+        bool ValidatePortForwards();
 #endif
 
         void InitControls();

@@ -1576,6 +1576,91 @@ static void ne2000_poller(void *p) {
 #endif
 }
 
+/* Failures go straight to stderr, as error() does nothing in release builds. */
+static void slirp_forward_port(Slirp *slirp, int is_udp, struct in_addr host_addr, int host_port, int guest_port) {
+        const char *proto = is_udp ? "UDP" : "TCP";
+        struct in_addr guest_addr;
+        guest_addr.s_addr = htonl(0x0A02000F); /* 10.2.0.15 */
+
+        if (slirp_add_hostfwd(slirp, is_udp, host_addr, host_port, guest_addr, guest_port) < 0)
+                fprintf(stderr, "ne2000: could not forward %s host port %d to guest port %d (is the host port in use?)\n", proto,
+                        host_port, guest_port);
+        else
+                pclog("ne2000: forwarding %s host port %d to guest port %d\n", proto, host_port, guest_port);
+}
+
+/* Parse "tcp|udp:[host address:]host port:guest port". Returns 0 if the rule is malformed. */
+static int slirp_parse_port_forward(const char *rule, int *is_udp, struct in_addr *host_addr, int *host_port, int *guest_port) {
+        char proto[4], addr[16], end;
+
+        if (sscanf(rule, "%3[a-z]:%15[0-9.]:%d:%d %c", proto, addr, host_port, guest_port, &end) != 4) {
+                /* No host address, so only accept connections from the host itself */
+                strcpy(addr, "127.0.0.1");
+                if (sscanf(rule, "%3[a-z]:%d:%d %c", proto, host_port, guest_port, &end) != 3)
+                        return 0;
+        }
+
+        if (!strcmp(proto, "tcp"))
+                *is_udp = 0;
+        else if (!strcmp(proto, "udp"))
+                *is_udp = 1;
+        else
+                return 0;
+
+        return inet_pton(AF_INET, addr, host_addr) == 1 && *host_port > 0 && *host_port <= 65535 && *guest_port > 0 &&
+               *guest_port <= 65535;
+}
+
+int net_port_forward_valid(const char *rule) {
+        struct in_addr host_addr;
+        int is_udp, host_port, guest_port;
+
+        return slirp_parse_port_forward(rule, &is_udp, &host_addr, &host_port, &guest_port);
+}
+
+/* Rules are read from forward1, forward2, ... in the machine config. If there are none, use the default set. */
+static void slirp_setup_port_forwards(Slirp *slirp) {
+        static const struct {
+                int is_udp, host_port, guest_port;
+        } defaults[] = {
+                {0, 42323, 23},
+                {0, 42380, 80},
+                {0, 42443, 443},
+                {0, 42322, 22},
+                /* Kali UDP ports */
+                {1, 2213, 2213},
+                {1, 2231, 2231},
+                {1, 2271, 2271},
+        };
+        struct in_addr host_addr;
+        int is_udp, host_port, guest_port;
+        int found = 0;
+        int c;
+
+        for (c = 1; c <= PORT_FORWARD_MAX; c++) {
+                char name[16];
+                char *rule;
+
+                sprintf(name, "forward%d", c);
+                rule = config_get_string(CFG_MACHINE, PORT_FORWARD_SECTION, name, NULL);
+                if (!rule)
+                        continue;
+
+                found = 1;
+                if (slirp_parse_port_forward(rule, &is_udp, &host_addr, &host_port, &guest_port))
+                        slirp_forward_port(slirp, is_udp, host_addr, host_port, guest_port);
+                else
+                        fprintf(stderr, "ne2000: ignoring invalid port forwarding rule %s = %s\n", name, rule);
+        }
+
+        if (found)
+                return;
+
+        host_addr.s_addr = htonl(INADDR_ANY);
+        for (c = 0; c < (int)(sizeof(defaults) / sizeof(defaults[0])); c++)
+                slirp_forward_port(slirp, defaults[c].is_udp, host_addr, defaults[c].host_port, defaults[c].guest_port);
+}
+
 void *ne2000_common_init() {
         struct in_addr myaddr;
         int rc;
@@ -1652,18 +1737,7 @@ void *ne2000_common_init() {
                 if (slirp_instance) {
                         pclog("ne2000 libslirp initialized!\n");
 
-                        /* Port redirections */
-                        struct in_addr guest_addr;
-                        guest_addr.s_addr = htonl(0x0A02000F); /* 10.2.0.15 */
-
-                        slirp_add_hostfwd(slirp_instance, 0, (struct in_addr){.s_addr = INADDR_ANY}, 42323, guest_addr, 23);
-                        slirp_add_hostfwd(slirp_instance, 0, (struct in_addr){.s_addr = INADDR_ANY}, 42380, guest_addr, 80);
-                        slirp_add_hostfwd(slirp_instance, 0, (struct in_addr){.s_addr = INADDR_ANY}, 42443, guest_addr, 443);
-                        slirp_add_hostfwd(slirp_instance, 0, (struct in_addr){.s_addr = INADDR_ANY}, 42322, guest_addr, 22);
-                        /* Kali UDP ports */
-                        slirp_add_hostfwd(slirp_instance, 1, (struct in_addr){.s_addr = INADDR_ANY}, 2213, guest_addr, 2213);
-                        slirp_add_hostfwd(slirp_instance, 1, (struct in_addr){.s_addr = INADDR_ANY}, 2231, guest_addr, 2231);
-                        slirp_add_hostfwd(slirp_instance, 1, (struct in_addr){.s_addr = INADDR_ANY}, 2271, guest_addr, 2271);
+                        slirp_setup_port_forwards(slirp_instance);
 
                         net_slirp_inited = 1;
                         slirpq = QueueCreate();

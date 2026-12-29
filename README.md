@@ -80,6 +80,24 @@ CD-ROM support currently only accesses `/dev/cdrom`. It has not been heavily tes
 
 On Windows, if you want to use PCAP networking, you will need to install [npcap](https://npcap.com) and replace the libpcap.dll in PCem dir using the wpcap.dll installed in C:\Windows\System32  
 
+### Port forwarding
+
+With SLiRP networking, host ports can be forwarded to the emulated machine. Enter the rules on the network page of
+the machine's configuration, one per line, or add them to the end of the machine's config file while PCem is closed:
+```
+[Port forwarding]
+forward1 = tcp:2121:21
+forward2 = tcp:0.0.0.0:8080:80
+forward3 = udp:2213:2213
+```
+
+Each rule is `tcp|udp:[host address:]host port:guest port`, numbered `forward1` to `forward64`. Without a host address,
+only the host itself can connect; use `0.0.0.0` to accept connections from other computers. The guest must use the
+address 10.2.0.15, which is the first one SLiRP hands out over DHCP.
+
+Any rule here replaces the default ones, which accept connections from any computer: TCP 42322, 42323, 42380 and 42443
+to guest ports 22, 23, 80 and 443, and UDP 2213, 2231 and 2271 to the same guest ports.
+
 ## Links
 
 ### [PCem emulates the following hardware](SYSTEMS.md):

@@ -22,6 +22,12 @@ void vlan_reset();
 
 enum { NET_SLIRP = 0, NET_PCAP = 1 };
 
+/* SLiRP port forwarding rules, stored as forward1, forward2, ... in this section of the machine config */
+#define PORT_FORWARD_SECTION "Port forwarding"
+#define PORT_FORWARD_MAX 64
+
+int net_port_forward_valid(const char *rule);
+
 void network_card_init_builtin();
 
 #endif /* _NETHANDLER_H_ */
