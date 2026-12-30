@@ -21,6 +21,7 @@ void mouse_poll_host() {
                         mouse_buttons = raw_buttons;
                 } else {
                         uint32_t mb = SDL_GetRelativeMouseState(&mouse[0], &mouse[1]);
+                        display_x11_raw_motion(&mouse[0], &mouse[1]);
                         mouse_buttons = 0;
                         if (mb & SDL_BUTTON(SDL_BUTTON_LEFT)) {
                                 mouse_buttons |= 1;
@@ -38,6 +39,7 @@ void mouse_poll_host() {
                 mouse_z += mouse[2];
                 mouse[2] = 0;
         } else {
+                display_x11_raw_motion_stop();
                 mouse_x = mouse_y = mouse_z = mouse_buttons = 0;
         }
 }

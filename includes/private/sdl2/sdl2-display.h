@@ -17,6 +17,8 @@ int display_host_mouse_buttons();
 }
 #endif
 
+int display_x11_raw_motion(int *dx, int *dy);
+void display_x11_raw_motion_stop();
 extern int mousecapture;
 
 extern int video_scale_mode;

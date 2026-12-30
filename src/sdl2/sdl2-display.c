@@ -32,6 +32,9 @@
 #define PCEM_DISPLAY_X11
 #include <SDL2/SDL_syswm.h>
 #include <X11/Xlib.h>
+#ifdef PCEM_SDL_XINPUT2
+#include <X11/extensions/XInput2.h>
+#endif
 #endif
 
 SDL_mutex *rendererMutex;
@@ -277,6 +280,26 @@ static void x11_grab_keyboard(int grab) {
         }
 }
 
+/*SDL only hides the cursor for a window that it thinks has keyboard focus, which the
+  embedded canvas never gets. Use an empty cursor for as long as the pointer is grabbed.*/
+static Cursor x11_blank_cursor(Display *display, Window window) {
+        static Display *cursor_display = NULL;
+        static Cursor cursor = None;
+
+        if (cursor_display != display) {
+                static char data[1] = {0};
+                XColor black = {0};
+                Pixmap pixmap = XCreateBitmapFromData(display, window, data, 1, 1);
+                cursor = None;
+                if (pixmap) {
+                        cursor = XCreatePixmapCursor(display, pixmap, pixmap, &black, &black, 0, 0);
+                        XFreePixmap(display, pixmap);
+                }
+                cursor_display = display;
+        }
+        return cursor;
+}
+
 static void x11_grab_pointer(int grab) {
         if (grab) {
                 SDL_SysWMinfo info;
@@ -288,7 +311,8 @@ static void x11_grab_pointer(int grab) {
                         return;
                 int ret = XGrabPointer(info.info.x11.display, info.info.x11.window, True,
                                        ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
-                                       info.info.x11.window, None, CurrentTime);
+                                       info.info.x11.window,
+                                       x11_blank_cursor(info.info.x11.display, info.info.x11.window), CurrentTime);
                 if (ret == GrabSuccess)
                         x11_pointer_display = info.info.x11.display;
                 else if (ret != last_ret)
@@ -732,6 +756,157 @@ static int x11_setup() {
         XSync(x11_display, False);
         return 1;
 }
+#endif
+
+#if defined(PCEM_DISPLAY_X11) && defined(PCEM_SDL_XINPUT2)
+/*SDL only delivers relative motion to a window that it thinks has keyboard focus.
+  The embedded canvas never gets that focus, as it belongs to the wx window around
+  it, so SDL falls back to differences between pointer positions, and those stop when
+  the pointer reaches the edge of the area it is confined to. Read the unclamped
+  motion from XInput2 instead.
+
+  This uses its own display connection, which is only touched by the emulation
+  thread.*/
+static Display *raw_display = NULL;
+static int raw_opcode;
+static int raw_unavailable = 0;
+static int raw_selected = 0;
+static int raw_seen = 0;  /*Usable raw motion has been received during this capture*/
+static int raw_xtest = 0; /*XTEST motion has been received during this capture*/
+static double raw_rem_x, raw_rem_y;
+
+static struct {
+        int id; /*-1 if not known*/
+        int ignore;
+        int absolute[2];
+        double scale[2];
+        int last_valid[2];
+        double last[2];
+} raw_device = {-1};
+
+static void x11_raw_select(int on) {
+        unsigned char bits[XIMaskLen(XI_LASTEVENT)] = {0};
+        XIEventMask mask = {XIAllMasterDevices, sizeof(bits), bits};
+
+        if (on)
+                XISetMask(bits, XI_RawMotion);
+        XISelectEvents(raw_display, DefaultRootWindow(raw_display), &mask, 1);
+        XSync(raw_display, on ? False : True);
+        raw_selected = on;
+}
+
+static int x11_raw_open() {
+        int event, error, major = 2, minor = 2;
+
+        if (raw_display)
+                return 1;
+        if (raw_unavailable)
+                return 0;
+        raw_display = XOpenDisplay(NULL);
+        /*Raw events are only delivered during another client's grab from XInput 2.1*/
+        if (raw_display && XQueryExtension(raw_display, "XInputExtension", &raw_opcode, &event, &error) &&
+            XIQueryVersion(raw_display, &major, &minor) == Success && (major > 2 || (major == 2 && minor >= 1)))
+                return 1;
+        pclog("XInput 2.1 not available, mouse movement will stop at the window edge\n");
+        if (raw_display)
+                XCloseDisplay(raw_display);
+        raw_display = NULL;
+        raw_unavailable = 1;
+        return 0;
+}
+
+static void x11_raw_query_device(int id) {
+        int count, i, c;
+        XIDeviceInfo *info = XIQueryDevice(raw_display, XIAllDevices, &count);
+
+        memset(&raw_device, 0, sizeof(raw_device));
+        raw_device.id = id;
+        for (i = 0; info && i < count; i++) {
+                if (info[i].deviceid != id)
+                        continue;
+                /*XTEST reports positions as if they were movement. Leave it to SDL.*/
+                raw_device.ignore = strstr(info[i].name, "XTEST") != NULL;
+                for (c = 0; c < info[i].num_classes; c++) {
+                        XIValuatorClassInfo *v = (XIValuatorClassInfo *)info[i].classes[c];
+                        if (v->type != XIValuatorClass || v->number < 0 || v->number > 1)
+                                continue;
+                        if (v->mode == XIModeAbsolute && v->max > v->min) {
+                                int screen = DefaultScreen(raw_display);
+                                int size = v->number ? DisplayHeight(raw_display, screen) : DisplayWidth(raw_display, screen);
+                                raw_device.absolute[v->number] = 1;
+                                raw_device.scale[v->number] = size / (v->max - v->min);
+                        }
+                }
+        }
+        if (info)
+                XIFreeDeviceInfo(info);
+}
+
+static void x11_raw_event(XIRawEvent *raw) {
+        double delta[2] = {0, 0};
+        double *value = raw->valuators.values;
+        int i;
+
+        if (raw->sourceid != raw_device.id)
+                x11_raw_query_device(raw->sourceid);
+        if (raw_device.ignore) {
+                raw_xtest = 1;
+                return;
+        }
+        for (i = 0; i < 2 && i < raw->valuators.mask_len * 8; i++) {
+                double v;
+                if (!XIMaskIsSet(raw->valuators.mask, i))
+                        continue;
+                v = *value++;
+                if (raw_device.absolute[i]) {
+                        if (raw_device.last_valid[i])
+                                delta[i] = (v - raw_device.last[i]) * raw_device.scale[i];
+                        raw_device.last[i] = v;
+                        raw_device.last_valid[i] = 1;
+                } else
+                        delta[i] = v;
+        }
+        raw_rem_x += delta[0];
+        raw_rem_y += delta[1];
+        raw_seen = 1;
+}
+
+/*Replaces the movement from SDL. dx and dy are left alone if XInput2 is not available,
+  or if only XTEST has moved the pointer.*/
+int display_x11_raw_motion(int *dx, int *dy) {
+        if (!x11_canvas || !x11_raw_open())
+                return 0;
+        if (!raw_selected) {
+                raw_seen = raw_xtest = 0;
+                raw_rem_x = raw_rem_y = 0;
+                raw_device.id = -1;
+                x11_raw_select(1);
+        }
+        while (XPending(raw_display)) {
+                XEvent ev;
+                XNextEvent(raw_display, &ev);
+                if (ev.type != GenericEvent || ev.xcookie.extension != raw_opcode || !XGetEventData(raw_display, &ev.xcookie))
+                        continue;
+                if (ev.xcookie.evtype == XI_RawMotion)
+                        x11_raw_event((XIRawEvent *)ev.xcookie.data);
+                XFreeEventData(raw_display, &ev.xcookie);
+        }
+        if (raw_xtest && !raw_seen)
+                return 0;
+        *dx = (int)raw_rem_x;
+        *dy = (int)raw_rem_y;
+        raw_rem_x -= *dx;
+        raw_rem_y -= *dy;
+        return 1;
+}
+
+void display_x11_raw_motion_stop() {
+        if (raw_display && raw_selected)
+                x11_raw_select(0);
+}
+#else
+int display_x11_raw_motion(int *dx, int *dy) { return 0; }
+void display_x11_raw_motion_stop() {}
 #endif
 
 static SDL_SpinLock title_lock = 0;
