@@ -61,6 +61,8 @@ struct {
         pc_timer_t send_delay_timer;
 
         int reset_delay;
+
+        int out_is_key; /*Output buffer was last filled with keyboard data*/
 } keyboard_at;
 
 /*Translation table taken from https://www.win.tue.nl/~aeb/linux/kbd/scancodes-10.html#ss10.3*/
@@ -78,7 +80,7 @@ static uint8_t at_translation[256] = {
         0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb,
         0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef,
         0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff};
-static uint8_t key_ctrl_queue[16];
+static uint16_t key_ctrl_queue[16];
 static int key_ctrl_queue_start = 0, key_ctrl_queue_end = 0;
 
 static uint8_t key_queue[16];
@@ -94,8 +96,10 @@ void keyboard_at_poll() {
 
         if (keyboard_at.out_new != -1 && !keyboard_at.last_irq) {
                 keyboard_at.wantirq = 0;
+                keyboard_at.out_is_key = !(keyboard_at.out_new & 0x300);
                 if (keyboard_at.out_new & 0x100) {
-                        if (mouse_scan) {
+                        /*Looped back data (0x200) arrives even if the mouse port is disabled*/
+                        if (mouse_scan || (keyboard_at.out_new & 0x200)) {
                                 //                                pclog("keyboard_at : take IRQ12\n");
                                 if (keyboard_at.mem[0] & 0x02)
                                         picint(0x1000);
@@ -149,7 +153,35 @@ void keyboard_at_poll() {
         }
 }
 
-void keyboard_at_adddata(uint8_t val) {
+static void keyboard_at_requeue_key(uint8_t val) {
+        if (((key_queue_end + 1) & 0xf) == key_queue_start)
+                return;
+        key_queue_start = (key_queue_start - 1) & 0xf;
+        key_queue[key_queue_start] = val;
+}
+
+/*A controller command that returns data is about to run. If the guest has not read the last
+  key yet, take it back and send it after the reply. Otherwise the guest mistakes the key for
+  the reply, and is one byte behind from then on. Linux then finds no mouse port if a key is
+  pressed while it boots.*/
+static void keyboard_at_hold_key() {
+        if (!(keyboard_at.status & STAT_OFULL) || !keyboard_at.out_is_key)
+                return;
+
+        if (keyboard_at.out_new != -1 && !(keyboard_at.out_new & 0x300)) {
+                keyboard_at_requeue_key(keyboard_at.out_new);
+                keyboard_at.out_new = -1;
+        }
+        if (keyboard_at.out_delayed != -1)
+                keyboard_at_requeue_key(keyboard_at.out_delayed);
+        keyboard_at.out_delayed = keyboard_at.out;
+
+        keyboard_at.status &= ~STAT_OFULL;
+        picintc(keyboard_at.last_irq);
+        keyboard_at.last_irq = 0;
+}
+
+static void keyboard_at_addctrl(uint16_t val) {
         key_ctrl_queue[key_ctrl_queue_end] = val;
         key_ctrl_queue_end = (key_ctrl_queue_end + 1) & 0xf;
 
@@ -158,6 +190,8 @@ void keyboard_at_adddata(uint8_t val) {
                 keyboard_at.out_new = -1;
         }
 }
+
+void keyboard_at_adddata(uint8_t val) { keyboard_at_addctrl(val); }
 
 void keyboard_at_adddata_keyboard(uint8_t val) {
         if (keyboard_at.reset_delay)
@@ -329,7 +363,8 @@ void keyboard_at_write(uint16_t port, uint8_t val, void *priv) {
                                 break;
 
                         case 0xd3: /*Write to mouse output buffer*/
-                                keyboard_at_adddata_mouse(val);
+                                keyboard_at_hold_key();
+                                keyboard_at_addctrl(val | 0x100);
                                 break;
 
                         case 0xd4: /*Write to mouse*/
@@ -515,6 +550,7 @@ void keyboard_at_write(uint16_t port, uint8_t val, void *priv) {
                 case 0x3d:
                 case 0x3e:
                 case 0x3f:
+                        keyboard_at_hold_key();
                         keyboard_at_adddata(keyboard_at.mem[val & 0x1f]);
                         break;
 
@@ -567,6 +603,7 @@ void keyboard_at_write(uint16_t port, uint8_t val, void *priv) {
                         break;
 
                 case 0xa9:                         /*Test mouse port*/
+                        keyboard_at_hold_key();
                         keyboard_at_adddata(0x00); /*no error*/
                         break;
 
@@ -594,6 +631,7 @@ void keyboard_at_write(uint16_t port, uint8_t val, void *priv) {
                         break;
 
                 case 0xab:                         /*Interface test*/
+                        keyboard_at_hold_key();
                         keyboard_at_adddata(0x00); /*no error*/
                         break;
 
@@ -817,6 +855,7 @@ void keyboard_at_reset() {
         keyboard_at.out_new = -1;
         keyboard_at.out_delayed = -1;
         keyboard_at.last_irq = 0;
+        keyboard_at.out_is_key = 0;
 
         keyboard_at.key_wantdata = 0;
 
