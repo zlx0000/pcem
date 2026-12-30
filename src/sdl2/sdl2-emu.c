@@ -129,7 +129,12 @@ int mainthread(void *param) {
                         uint64_t start_time = timer_read();
                         uint64_t end_time;
                         drawits -= 10;
-                        if (drawits > 50)
+                        if (cpu_keep_time) {
+                                /*The CPU slows down to catch up, so allow a larger backlog*/
+                                if (drawits > 250)
+                                        drawits = 250;
+                                cpu_keep_time_behind = drawits;
+                        } else if (drawits > 50)
                                 drawits = 0;
                         runpc();
                         frames++;

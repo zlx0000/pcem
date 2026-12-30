@@ -23,6 +23,7 @@ int status_is_open = 0;
 
 extern int sreadlnum, swritelnum, segareads, segawrites, scycles_lost;
 extern int render_fps, fps;
+extern int cpu_keep_time_percent;
 
 extern uint64_t main_time;
 extern uint64_t render_time;
@@ -35,9 +36,11 @@ drive_info_t *get_machine_info(char *s, int *num_drive_info) {
                 "Model: %s\n"
                 "CPU: %s",
                 model_getname(), models[model]->cpu[cpu_manufacturer].cpus[cpu].name);
-        if (emulation_state == EMULATION_RUNNING)
+        if (emulation_state == EMULATION_RUNNING) {
                 sprintf(s + strlen(s), "\nEmulation speed: %d%%", fps);
-        else if (emulation_state == EMULATION_PAUSED)
+                if (cpu_keep_time)
+                        sprintf(s + strlen(s), "\nCPU slowed to: %d%%", cpu_keep_time_percent);
+        } else if (emulation_state == EMULATION_PAUSED)
                 strcat(s, "\nEmulation is paused.");
         else
                 strcat(s, "\nEmulation is not running.");

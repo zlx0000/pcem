@@ -350,6 +350,27 @@
 												<border>5</border>
 												<size>0,0</size>
 											</object>
+											<object class="spacer">
+												<option>1</option>
+												<flag>wxEXPAND</flag>
+												<border>5</border>
+												<size>0,0</size>
+											</object>
+											<object class="sizeritem">
+												<option>0</option>
+												<flag>wxALL | wxALIGN_CENTER_VERTICAL</flag>
+												<border>5</border>
+												<object class="wxCheckBox" name="IDC_CHECKKEEPTIME">
+													<label>Keep correct time by slowing the CPU</label>
+													<checked>0</checked>
+												</object>
+											</object>
+											<object class="spacer">
+												<option>1</option>
+												<flag>wxEXPAND</flag>
+												<border>5</border>
+												<size>0,0</size>
+											</object>
 										</object>
 									</object>
 								</object>

@@ -56,7 +56,7 @@ class ConfigDialog : public wxDialog {
         int prev_model;
 
         wxComboBox *cb_model, *cb_cpu_manu, *cb_cpu, *cb_fpu, *cb_waitstates;
-        wxCheckBox *chk_dynarec, *chk_sync;
+        wxCheckBox *chk_dynarec, *chk_sync, *chk_keep_time;
         wxSpinCtrl *spin_mem;
         wxStaticText *text_mem_unit;
         wxComboBox *cb_video, *cb_video_speed;

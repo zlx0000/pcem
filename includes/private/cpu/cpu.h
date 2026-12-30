@@ -143,6 +143,13 @@ extern int cpu_waitstates;
 extern int cpu_cache_int_enabled, cpu_cache_ext_enabled;
 
 extern uint64_t tsc;
+
+/*Keep guest time at real speed by running fewer instructions when the host can't keep up*/
+extern int cpu_keep_time;
+/*How far emulation is behind real time, in ms*/
+extern int cpu_keep_time_behind;
+/*Cycles executed, and cycles of guest time passed, since last reset*/
+extern uint64_t cpu_keep_time_executed, cpu_keep_time_total;
 extern uint64_t tsc_read_offset;
 
 void cyrix_write(uint16_t addr, uint8_t val, void *priv);

@@ -31,6 +31,7 @@
 
 extern "C" {
 #include "ibm.h"
+#include "cpu.h"
 #include "cassette.h"
 #include "cdrom-ioctl.h"
 #include "cdrom-image.h"
@@ -172,6 +173,8 @@ static int wx_setupmenu(void *data) {
         wx_checkmenuitem(menu, XRCID("IDM_VID_FULLSCREEN"), video_fullscreen);
         wx_checkmenuitem(menu, XRCID("IDM_VID_REMEMBER"), window_remember);
         wx_checkmenuitem(menu, XRCID("IDM_BPB_DISABLE"), bpb_disable);
+        wx_checkmenuitem(menu, XRCID("IDM_KEEP_TIME"), cpu_keep_time);
+        wx_enablemenuitem(menu, XRCID("IDM_KEEP_TIME"), is386 && cpu_use_dynarec);
 
         wx_checkmenuitem(menu, xrcid_index("IDM_SND_BUF", (int)(log(sound_buf_len / MIN_SND_BUF) / log(2))), true);
         wx_checkmenuitem(menu, xrcid_index("IDM_SND_GAIN", (int)(sound_gain / 2)), true);
@@ -447,6 +450,10 @@ void wx_handle_command(wxWindow *hwnd, int id, bool checked) {
         } else if (id == XRCID("IDM_BPB_DISABLE")) {
                 bpb_disable = !bpb_disable;
                 wx_checkmenuitem(menu, id, bpb_disable);
+                saveconfig(NULL);
+        } else if (id == XRCID("IDM_KEEP_TIME")) {
+                cpu_keep_time = !cpu_keep_time;
+                wx_checkmenuitem(menu, id, cpu_keep_time);
                 saveconfig(NULL);
         } else if (id == XRCID("IDM_DISC_CREATE")) {
                 CreateDiscDialog::Open(hwnd);

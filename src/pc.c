@@ -460,6 +460,7 @@ int sreadlnum, swritelnum, segareads, segawrites, scycles_lost;
 int serial_fifo_read, serial_fifo_write;
 
 int emu_fps = 0;
+int cpu_keep_time_percent = 100;
 
 #ifdef __APPLE__
 static void _set_window_title(void *s) {
@@ -508,6 +509,9 @@ void runpc() {
                 segareads = egareads;
                 segawrites = egawrites;
                 scycles_lost = cycles_lost;
+                cpu_keep_time_percent =
+                        cpu_keep_time_total ? (int)((cpu_keep_time_executed * 100) / cpu_keep_time_total) : 100;
+                cpu_keep_time_executed = cpu_keep_time_total = 0;
 
                 cpu_recomp_blocks_latched = cpu_recomp_blocks;
                 cpu_recomp_ins_latched = cpu_state.cpu_recomp_ins;
@@ -816,6 +820,7 @@ void loadconfig(char *fn) {
         }
 
         enable_sync = config_get_int(CFG_MACHINE, NULL, "enable_sync", 1);
+        cpu_keep_time = config_get_int(CFG_MACHINE, NULL, "cpu_keep_time", 0);
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "lpt1_device", "");
         if (p)
@@ -968,6 +973,7 @@ void saveconfig(char *fn) {
         }
 
         config_set_int(CFG_MACHINE, NULL, "enable_sync", enable_sync);
+        config_set_int(CFG_MACHINE, NULL, "cpu_keep_time", cpu_keep_time);
 
 #ifdef USE_NETWORKING
         config_set_int(CFG_GLOBAL, NULL, "netinterface", ethif);

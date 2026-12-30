@@ -27,6 +27,41 @@ int cpu_recomp_blocks_latched, cpu_recomp_ins_latched, cpu_recomp_full_ins_latch
 
 int cpu_block_end = 0;
 
+/*When cpu_keep_time is set, only a fraction of the cycles in each period is used to run
+  instructions. The rest are added to the TSC as if the CPU was stalled, so all timers
+  still see full time. The fraction is adjusted so that emulating a stretch of guest time
+  takes slightly less than that much host time.*/
+#define THROTTLE_FULL (1 << 16)
+#define THROTTLE_MIN (THROTTLE_FULL / 32)
+
+extern uint64_t timer_freq;
+extern uint64_t timer_read();
+
+int cpu_keep_time = 0;
+int cpu_keep_time_behind = 0;
+uint64_t cpu_keep_time_executed = 0, cpu_keep_time_total = 0;
+
+static int throttle = THROTTLE_FULL;
+
+static void throttle_update(uint64_t guest_cycles, uint64_t host_time) {
+        double guest_time = ((double)guest_cycles * (double)timer_freq) / cpu_get_speed();
+        /*Aim lower while there is a backlog to catch up on*/
+        double target = guest_time * ((cpu_keep_time_behind > 10) ? 0.7 : 0.95);
+        double ratio = host_time ? (target / (double)host_time) : 1.1;
+
+        /*Slow down quicker than speeding up, but don't overreact to a single preemption*/
+        if (ratio < 0.7)
+                ratio = 0.7;
+        if (ratio > 1.1)
+                ratio = 1.1;
+        ratio *= throttle;
+        if (ratio > THROTTLE_FULL)
+                ratio = THROTTLE_FULL;
+        if (ratio < THROTTLE_MIN)
+                ratio = THROTTLE_MIN;
+        throttle = (int)ratio;
+}
+
 static inline void fetch_ea_32_long(uint32_t rmdat) {
         eal_r = eal_w = NULL;
         easeg = cpu_state.ea_seg->base;
@@ -575,12 +610,24 @@ void exec386_dynarec(int cycs) {
         int cycdiff;
         int oldcyc;
         int cyc_period = cycs / 2000; /*5us*/
+        const int keep_time = cpu_keep_time;
+        uint64_t sample_start = 0;
+        int64_t sample_cycles = 0;
+
+        if (keep_time)
+                sample_start = timer_read();
+        else
+                throttle = THROTTLE_FULL;
 
         cycles_main += cycs;
         while (cycles_main > 0) {
                 int cycles_start;
+                int64_t cycles_passed;
 
-                cycles += cyc_period;
+                if (throttle == THROTTLE_FULL)
+                        cycles += cyc_period;
+                else
+                        cycles += (int)(((int64_t)cyc_period * throttle) / THROTTLE_FULL) + 1;
                 cycles_start = cycles;
 
                 while (cycles > 0) {
@@ -636,8 +683,29 @@ void exec386_dynarec(int cycs) {
                         tsc += cycdiff;
                 }
 
+                cycles_passed = cycles_start - cycles;
+                if (keep_time) {
+                        cpu_keep_time_executed += cycles_passed;
+                        if (throttle != THROTTLE_FULL && cycles_passed > 0) {
+                                int64_t stall = (cycles_passed * (THROTTLE_FULL - throttle)) / throttle;
+                                tsc += stall;
+                                cycles_passed += stall;
+                        }
+                        cpu_keep_time_total += cycles_passed;
+                }
+
                 if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc))
                         timer_process();
-                cycles_main -= (cycles_start - cycles);
+                cycles_main -= cycles_passed;
+
+                if (keep_time) {
+                        sample_cycles += cycles_passed;
+                        if (sample_cycles >= cycs / 20) { /*500us*/
+                                uint64_t now = timer_read();
+                                throttle_update(sample_cycles, now - sample_start);
+                                sample_start = now;
+                                sample_cycles = 0;
+                        }
+                }
         }
 }

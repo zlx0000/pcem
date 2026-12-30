@@ -128,6 +128,7 @@ void ConfigDialog::FindControls() {
         cb_waitstates = Ctrl<wxComboBox>("IDC_COMBOWS");
         chk_dynarec = Ctrl<wxCheckBox>("IDC_CHECKDYNAREC");
         chk_sync = Ctrl<wxCheckBox>("IDC_CHECKSYNC");
+        chk_keep_time = Ctrl<wxCheckBox>("IDC_CHECKKEEPTIME");
         spin_mem = Ctrl<wxSpinCtrl>("IDC_MEMSPIN");
         text_mem_unit = Ctrl<wxStaticText>("IDC_TEXT_MB");
         cb_video = Ctrl<wxComboBox>("IDC_COMBOVID");
@@ -659,6 +660,7 @@ void ConfigDialog::InitControls() {
         chk_gus->SetValue(GUS);
         chk_ssi->SetValue(SSI2001);
         chk_sync->SetValue(enable_sync);
+        chk_keep_time->SetValue(cpu_keep_time);
         chk_voodoo->SetValue(voodoo_enabled);
 
         for (int c = 0; c < ARRAY_SIZE(video_speeds); c++)
@@ -1085,6 +1087,7 @@ void ConfigDialog::Save() {
         int temp_gus = chk_gus->GetValue();
         int temp_ssi2001 = chk_ssi->GetValue();
         enable_sync = chk_sync->GetValue();
+        cpu_keep_time = chk_keep_time->GetValue();
         int temp_voodoo = chk_voodoo->GetValue();
         int temp_sound_card_current = list_to_sound[SelectedIndex(cb_sound)];
         int temp_dynarec = chk_dynarec->GetValue();

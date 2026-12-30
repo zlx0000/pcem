@@ -34,6 +34,11 @@
 				<label>_Ctrl+Alt+Del</label>
 			</object>
 			<object class="separator"/>
+			<object class="wxMenuItem" name="IDM_KEEP_TIME">
+				<label>_Keep correct time by slowing the CPU</label>
+				<checkable>1</checkable>
+			</object>
+			<object class="separator"/>
 			<object class="wxMenuItem" name="IDM_FILE_EXIT">
 				<label>_Shutdown</label>
 			</object>
